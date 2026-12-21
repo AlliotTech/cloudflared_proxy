@@ -1,7 +1,7 @@
 # use a builder image for building cloudflare
 ARG TARGET_GOOS
 ARG TARGET_GOARCH
-FROM golang:1.27.2 AS builder
+FROM golang:1.27.5 AS builder
 ARG TARGET_GOOS
 ARG TARGET_GOARCH
 ARG GOPROXY=https://athens.cfdata.org|https://proxy.golang.org|direct
@@ -13,6 +13,17 @@ ENV GO111MODULE=on \
   # the CONTAINER_BUILD envvar is used set github.com/cloudflare/cloudflared/metrics.Runtime=virtual
   # which changes how cloudflared binds the metrics server
   CONTAINER_BUILD=1
+
+# Patch Go 1.27.5 crypto/tls to stop sending signature_algorithms_cert, fixing
+# TLS 1.3 handshakes with ML-DSA-only origins. Pin GOTOOLCHAIN=local so Makefile
+# uses this Go. Remove once Go includes the fix.
+# Refs: https://github.com/cloudflare/cloudflared/issues/1827
+#       https://github.com/golang/go/issues/81199
+ENV GOTOOLCHAIN=local
+COPY .ci/patches/go-1.27.5-tls-no-sig-algs-cert.patch /tmp/
+RUN cd "$(go env GOROOT)" \
+  && git apply /tmp/go-1.27.5-tls-no-sig-algs-cert.patch \
+  && rm /tmp/go-1.27.5-tls-no-sig-algs-cert.patch
 
 
 WORKDIR /go/src/github.com/cloudflare/cloudflared/
@@ -27,7 +38,7 @@ COPY . .
 RUN make cloudflared
 
 # use a distroless base image with glibc
-FROM gcr.io/distroless/base-debian13:nonroot@sha256:a0d70d6a97cd697d9362bc2aae4a6560dd65817e365d0043b07325a97975dc91
+FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75
 
 LABEL org.opencontainers.image.source="https://github.com/cloudflare/cloudflared"
 
@@ -40,6 +51,10 @@ COPY --from=builder --chown=nonroot /go/src/github.com/cloudflare/cloudflared/cl
 # The `nonroot` user maps to `65532`, from: https://github.com/GoogleContainerTools/distroless/blob/main/common/variables.bzl#L18
 USER 65532:65532
 
+# disable autoupdate: images are updated by pulling a new tag, not by replacing the binary in place.
+# set as an env var rather than an entrypoint flag, so it still applies when the entrypoint is overridden.
+ENV NO_AUTOUPDATE=true
+
 # command / entrypoint of container
-ENTRYPOINT ["cloudflared", "--no-autoupdate"]
+ENTRYPOINT ["cloudflared"]
 CMD ["version"]

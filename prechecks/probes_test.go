@@ -44,6 +44,23 @@ func createTestEdgeAddr(ip string, port int, version allregions.EdgeIPVersion) *
 
 // probeDNS tests.
 
+func TestRunDNSProbeCancelsResolution(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	resolver := mocks.NewMockDNSResolver(gomock.NewController(t))
+	resolver.EXPECT().Resolve(gomock.Any(), "").DoAndReturn(
+		func(lookupCtx context.Context, _ string) ([][]*allregions.EdgeAddr, error) {
+			cancel()
+			require.ErrorIs(t, lookupCtx.Err(), context.Canceled)
+			return nil, lookupCtx.Err()
+		},
+	).Times(1)
+	targets := runDNSProbe(ctx, resolver, "")
+	require.Len(t, targets, 2)
+	assert.Equal(t, context.Canceled.Error(), targets[0].DNSResult.Details)
+}
+
 func TestProbeDNS_Success(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
@@ -53,9 +70,9 @@ func TestProbeDNS_Success(t *testing.T) {
 	v6Addr := createTestEdgeAddr("2001:db8::1", testEdgePort, allregions.V6)
 
 	resolver := mocks.NewMockDNSResolver(ctrl)
-	resolver.EXPECT().Resolve("").Return([][]*allregions.EdgeAddr{{v4Addr, v6Addr}}, nil)
+	resolver.EXPECT().Resolve(gomock.Any(), "").Return([][]*allregions.EdgeAddr{{v4Addr, v6Addr}}, nil)
 
-	targets := probeDNS(resolver, "")
+	targets := probeDNS(t.Context(), resolver, "")
 
 	require.Len(t, targets, 1)
 	assert.NotEmpty(t, targets[0].Addrs)
@@ -74,9 +91,9 @@ func TestProbeDNS_MultipleRegions(t *testing.T) {
 	v4Addr2 := createTestEdgeAddr("192.0.2.2", testEdgePort, allregions.V4)
 
 	resolver := mocks.NewMockDNSResolver(ctrl)
-	resolver.EXPECT().Resolve("").Return([][]*allregions.EdgeAddr{{v4Addr1}, {v4Addr2}}, nil)
+	resolver.EXPECT().Resolve(gomock.Any(), "").Return([][]*allregions.EdgeAddr{{v4Addr1}, {v4Addr2}}, nil)
 
-	targets := probeDNS(resolver, "")
+	targets := probeDNS(t.Context(), resolver, "")
 
 	require.Len(t, targets, 2)
 
@@ -95,9 +112,9 @@ func TestProbeDNS_ResolverError(t *testing.T) {
 	defer ctrl.Finish()
 
 	resolver := mocks.NewMockDNSResolver(ctrl)
-	resolver.EXPECT().Resolve("").Return(nil, errors.New("DNS lookup failed"))
+	resolver.EXPECT().Resolve(gomock.Any(), "").Return(nil, errors.New("DNS lookup failed"))
 
-	targets := probeDNS(resolver, "")
+	targets := probeDNS(t.Context(), resolver, "")
 
 	require.Len(t, targets, 2)
 	assert.Empty(t, targets[0].Addrs)
@@ -115,9 +132,9 @@ func TestProbeDNS_EmptyResults(t *testing.T) {
 	defer ctrl.Finish()
 
 	resolver := mocks.NewMockDNSResolver(ctrl)
-	resolver.EXPECT().Resolve("").Return([][]*allregions.EdgeAddr{}, nil)
+	resolver.EXPECT().Resolve(gomock.Any(), "").Return([][]*allregions.EdgeAddr{}, nil)
 
-	targets := probeDNS(resolver, "")
+	targets := probeDNS(t.Context(), resolver, "")
 
 	require.Len(t, targets, 2)
 	assert.Empty(t, targets[0].Addrs)
@@ -131,9 +148,9 @@ func TestProbeDNS_EmptyGroup(t *testing.T) {
 	defer ctrl.Finish()
 
 	resolver := mocks.NewMockDNSResolver(ctrl)
-	resolver.EXPECT().Resolve("").Return([][]*allregions.EdgeAddr{{}}, nil)
+	resolver.EXPECT().Resolve(gomock.Any(), "").Return([][]*allregions.EdgeAddr{{}}, nil)
 
-	targets := probeDNS(resolver, "")
+	targets := probeDNS(t.Context(), resolver, "")
 
 	require.Len(t, targets, 1)
 	assert.Empty(t, targets[0].Addrs)
@@ -148,9 +165,9 @@ func TestProbeDNS_RegionFlag(t *testing.T) {
 
 	v4Addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 	resolver := mocks.NewMockDNSResolver(ctrl)
-	resolver.EXPECT().Resolve("us").Return([][]*allregions.EdgeAddr{{v4Addr}}, nil)
+	resolver.EXPECT().Resolve(gomock.Any(), "us").Return([][]*allregions.EdgeAddr{{v4Addr}}, nil)
 
-	targets := probeDNS(resolver, "us")
+	targets := probeDNS(t.Context(), resolver, "us")
 
 	require.Len(t, targets, 1)
 	assert.Equal(t, testRegion1US, targets[0].DNSResult.Target)
@@ -171,7 +188,7 @@ func TestProbeQUIC_Success(t *testing.T) {
 	addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 	logger := zerolog.New(nil)
 
-	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger)
+	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger, Config{})
 
 	assert.Equal(t, ProbeTypeQUIC, result.Type)
 	assert.Equal(t, Pass, result.ProbeStatus)
@@ -189,7 +206,7 @@ func TestProbeQUIC_DialError(t *testing.T) {
 	addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 	logger := zerolog.New(nil)
 
-	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger)
+	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger, Config{})
 
 	assert.Equal(t, ProbeTypeQUIC, result.Type)
 	assert.Equal(t, Fail, result.ProbeStatus)
@@ -212,7 +229,7 @@ func TestProbeQUIC_CloseErrorDoesNotAffectResult(t *testing.T) {
 	addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 	logger := zerolog.New(nil)
 
-	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger)
+	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger, Config{})
 
 	assert.Equal(t, ProbeTypeQUIC, result.Type)
 	assert.Equal(t, Pass, result.ProbeStatus)
@@ -230,7 +247,7 @@ func TestProbeQUIC_ContextTimeout(t *testing.T) {
 	addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 	logger := zerolog.New(nil)
 
-	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger)
+	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger, Config{})
 
 	assert.Equal(t, Fail, result.ProbeStatus)
 	assert.Equal(t, detailsQUICHandshakeFailed, result.Details)
@@ -248,7 +265,7 @@ func TestProbeHTTP2_Success(t *testing.T) {
 
 	addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 
-	result := probeHTTP2(context.Background(), testTLSConfig, dialer, addr)
+	result := probeHTTP2(context.Background(), testTLSConfig, dialer, addr, nil)
 
 	assert.Equal(t, ProbeTypeHTTP2, result.Type)
 	assert.Equal(t, Pass, result.ProbeStatus)
@@ -265,7 +282,7 @@ func TestProbeHTTP2_DialError(t *testing.T) {
 
 	addr := createTestEdgeAddr("192.0.2.1", testEdgePort, allregions.V4)
 
-	result := probeHTTP2(context.Background(), testTLSConfig, dialer, addr)
+	result := probeHTTP2(context.Background(), testTLSConfig, dialer, addr, nil)
 
 	assert.Equal(t, ProbeTypeHTTP2, result.Type)
 	assert.Equal(t, Fail, result.ProbeStatus)
@@ -456,7 +473,7 @@ func TestProbeQUIC_IPv6Address(t *testing.T) {
 	addr := createTestEdgeAddr("2001:db8::1", testEdgePort, allregions.V6)
 	logger := zerolog.New(nil)
 
-	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger)
+	result := probeQUIC(context.Background(), testTLSConfig, dialer, addr, &logger, Config{})
 
 	assert.Equal(t, Pass, result.ProbeStatus)
 	assert.Equal(t, detailsQUICHandshakeSuccessful, result.Details)
@@ -474,7 +491,7 @@ func TestProbeHTTP2_IPv6Address(t *testing.T) {
 
 	addr := createTestEdgeAddr("2001:db8::1", testEdgePort, allregions.V6)
 
-	result := probeHTTP2(context.Background(), testTLSConfig, dialer, addr)
+	result := probeHTTP2(context.Background(), testTLSConfig, dialer, addr, nil)
 
 	assert.Equal(t, Pass, result.ProbeStatus)
 }
@@ -486,7 +503,7 @@ func TestProbeHTTP2_IPv6Address(t *testing.T) {
 func TestResolveStaticEdge_SingleAddr(t *testing.T) {
 	t.Parallel()
 	logger := zerolog.Nop()
-	targets := resolveStaticEdge([]string{"127.0.0.1:7844"}, &logger)
+	targets := resolveStaticEdge(t.Context(), []string{"127.0.0.1:7844"}, &logger)
 	require.Len(t, targets, 1)
 	assert.Equal(t, "127.0.0.1:7844", targets[0].DNSResult.Target)
 	assert.Equal(t, Pass, targets[0].DNSResult.ProbeStatus)
@@ -498,7 +515,7 @@ func TestResolveStaticEdge_SingleAddr(t *testing.T) {
 func TestResolveStaticEdge_MultipleAddrs(t *testing.T) {
 	t.Parallel()
 	logger := zerolog.Nop()
-	targets := resolveStaticEdge([]string{"127.0.0.1:7844", "127.0.0.2:7844"}, &logger)
+	targets := resolveStaticEdge(t.Context(), []string{"127.0.0.1:7844", "127.0.0.2:7844"}, &logger)
 	require.Len(t, targets, 2)
 	assert.Equal(t, "127.0.0.1:7844", targets[0].DNSResult.Target)
 	assert.Equal(t, "127.0.0.2:7844", targets[1].DNSResult.Target)
@@ -510,7 +527,7 @@ func TestResolveStaticEdge_InvalidAddr(t *testing.T) {
 	t.Parallel()
 	logger := zerolog.Nop()
 	// "not-a-valid-addr" has no port — ResolveTCPAddr will fail.
-	targets := resolveStaticEdge([]string{"not-a-valid-addr"}, &logger)
+	targets := resolveStaticEdge(t.Context(), []string{"not-a-valid-addr"}, &logger)
 	require.Len(t, targets, 1)
 	assert.Equal(t, "not-a-valid-addr", targets[0].DNSResult.Target)
 	assert.Equal(t, Fail, targets[0].DNSResult.ProbeStatus)
@@ -524,7 +541,7 @@ func TestResolveStaticEdge_InvalidAddr(t *testing.T) {
 func TestResolveStaticEdge_PartiallyValid(t *testing.T) {
 	t.Parallel()
 	logger := zerolog.Nop()
-	targets := resolveStaticEdge([]string{"127.0.0.1:7844", "not-a-valid-addr", "127.0.0.2:7844"}, &logger)
+	targets := resolveStaticEdge(t.Context(), []string{"127.0.0.1:7844", "not-a-valid-addr", "127.0.0.2:7844"}, &logger)
 	require.Len(t, targets, 3)
 	assert.Equal(t, "127.0.0.1:7844", targets[0].DNSResult.Target)
 	assert.Equal(t, Pass, targets[0].DNSResult.ProbeStatus)

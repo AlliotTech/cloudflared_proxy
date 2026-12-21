@@ -3,6 +3,7 @@ package connection
 import (
 	"context"
 	"encoding/base64"
+	gojson "encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -24,7 +25,8 @@ const (
 	lbProbeUserAgentPrefix = "Mozilla/5.0 (compatible; Cloudflare-Traffic-Manager/1.0; +https://www.cloudflare.com/traffic-manager/;"
 	LogFieldConnIndex      = "connIndex"
 	MaxGracePeriod         = time.Minute * 3
-	MaxConcurrentStreams   = math.MaxUint32
+	// Go 1.27 defaults limits above MaxInt32 to 250 concurrent streams.
+	MaxConcurrentStreams = math.MaxInt32
 
 	contentTypeHeader      = "content-type"
 	contentLengthHeader    = "content-length"
@@ -61,12 +63,26 @@ type TunnelProperties struct {
 	QuickTunnelAuthorizer HTTPRequestAuthorizer
 }
 
+func (t *TunnelProperties) IsQuickTunnel() bool {
+	return t.QuickTunnelUrl != ""
+}
+
 // Credentials are stored in the credentials file and contain all info needed to run a tunnel.
 type Credentials struct {
 	AccountTag   string
 	TunnelSecret []byte
 	TunnelID     uuid.UUID
 	Endpoint     string
+}
+
+// UnmarshalJSON decodes tunnel credentials and normalizes the endpoint to lowercase.
+func (c *Credentials) UnmarshalJSON(data []byte) error {
+	type wireCredentials Credentials
+	if err := gojson.Unmarshal(data, (*wireCredentials)(c)); err != nil {
+		return err
+	}
+	c.Endpoint = strings.ToLower(c.Endpoint)
+	return nil
 }
 
 func (c *Credentials) Auth() pogs.TunnelAuth {
@@ -82,6 +98,16 @@ type TunnelToken struct {
 	TunnelSecret []byte    `json:"s"`
 	TunnelID     uuid.UUID `json:"t"`
 	Endpoint     string    `json:"e,omitempty"`
+}
+
+// UnmarshalJSON decodes a tunnel token and normalizes the endpoint to lowercase.
+func (t *TunnelToken) UnmarshalJSON(data []byte) error {
+	type wireToken TunnelToken
+	if err := gojson.Unmarshal(data, (*wireToken)(t)); err != nil {
+		return err
+	}
+	t.Endpoint = strings.ToLower(t.Endpoint)
+	return nil
 }
 
 func (t TunnelToken) Credentials() Credentials {
@@ -110,7 +136,8 @@ type ClassicTunnelProperties struct {
 	UseReconnectToken bool
 }
 
-// Type indicates the connection type of the  connection.
+// Type identifies the traffic or control operation carried by an
+// edge-to-cloudflared request.
 type Type int
 
 const (

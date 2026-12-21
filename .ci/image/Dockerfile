@@ -1,13 +1,15 @@
 ARG CLOUDFLARE_DOCKER_REGISTRY_HOST
 
-FROM ${CLOUDFLARE_DOCKER_REGISTRY_HOST:-registry.cfdata.org}/stash/cf/debian-images/trixie/main:2026.10.0@sha256:c9482df09ac1185c9f60174d66ae4b1536dbbda7393a19ebce572b02aafe9a99
+FROM ${CLOUDFLARE_DOCKER_REGISTRY_HOST:-registry.cfdata.org}/stash/cf/debian-images/trixie/main:2026.11.1@sha256:5595f370e48c6d099321753e3d827431ae809f0021a05f3b0b28376a53122115
 RUN apt-get update && \
   apt-get upgrade -y && \
   apt-get install --no-install-recommends --allow-downgrades -y \
   build-essential \
   git \
-  go=1.27.2-1 \
+  go=1.27.5-2 \
   libffi-dev \
+  # ssh and ssh-keyscan for pushing to GitHub (not pulled in by git with --no-install-recommends)
+  openssh-client \
   procps \
   python3-dev \
   python3-pip \

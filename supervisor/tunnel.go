@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/getsentry/sentry-go"
 	"github.com/quic-go/quic-go"
 	"github.com/rs/zerolog"
 
@@ -58,6 +57,12 @@ type TunnelConfig struct {
 	MaxEdgeAddrRetries uint8
 	RunFromTerminal    bool
 
+	// BootstrapBackoffRetries caps delay growth without limiting the number of bootstrap attempts.
+	BootstrapBackoffRetries uint
+
+	// TunnelAPIURL is the resolved base URL for tunnel bootstrap.
+	TunnelAPIURL string
+
 	NeedPQ bool
 
 	// NoPrechecks disables connectivity pre-checks at startup.
@@ -66,6 +71,7 @@ type TunnelConfig struct {
 	NamedTunnel         *connection.TunnelProperties
 	ProtocolSelector    connection.ProtocolSelector
 	EdgeTLSConfigs      map[connection.Protocol]*tls.Config
+	EdgeCAOverride      bool // Use only the roots explicitly supplied via --cacert.
 	ICMPRouterServer    ingress.ICMPRouterServer
 	OriginDNSService    *origins.DNSResolverService
 	OriginDialerService *ingress.OriginDialerService
@@ -89,18 +95,34 @@ func (c *TunnelConfig) connectionFeatures() features.FeatureSnapshot {
 	return c.ClientConfig.ConnectionFeaturesSnapshot()
 }
 
+// ShouldBootstrap reports whether this tunnel uses the Worker for startup TLS settings.
+func (c *TunnelConfig) ShouldBootstrap() bool {
+	return c.NamedTunnel != nil && c.connectionFeatures().SupportsTunnelBootstrap()
+}
+
+// QUICConfigOptions returns the edge transport settings shared with prechecks.
+func (c *TunnelConfig) QUICConfigOptions() connection.QUICConfigOptions {
+	return connection.QUICConfigOptions{
+		DisablePathMTUDiscovery:    c.DisableQUICPathMTUDiscovery,
+		MaxConnectionReceiveWindow: c.QUICConnectionLevelFlowControlLimit,
+		MaxStreamReceiveWindow:     c.QUICStreamLevelFlowControlLimit,
+	}
+}
+
+// StartTunnelDaemon starts the tunnel with an optional launcher for bootstrapped pre-checks.
 func StartTunnelDaemon(
 	ctx context.Context,
 	config *TunnelConfig,
 	orchestrator *orchestration.Orchestrator,
 	connectedSignal *signal.Signal,
 	graceShutdownC <-chan struct{},
+	startPrechecks StartPrechecksFunc,
 ) error {
 	s, err := NewSupervisor(config, orchestrator, graceShutdownC)
 	if err != nil {
 		return err
 	}
-	return s.Run(ctx, connectedSignal)
+	return s.run(ctx, connectedSignal, startPrechecks)
 }
 
 type ConnectivityError struct {
@@ -250,9 +272,14 @@ func (e *EdgeTunnelServer) Serve(ctx context.Context, connIndex uint8, protocolF
 		// retry policy once it has canceled this connection attempt.
 		return err
 	}
-	if err == nil {
-		// The connection completed gracefully, so there is nothing to retry.
+	switch classifyTunnelServeError(err) {
+	case restartGroup:
+		// The supervisor owns restarting all HA connections.
+		return connection.ErrRegionChanged
+	case stopConnection:
 		return err
+	case retryConnection:
+		// Continue with address rotation and backoff below.
 	}
 
 	// Check if the connection error was from an IP issue with the host or
@@ -423,6 +450,11 @@ func (e *EdgeTunnelServer) serveTunnel(
 			// classify an expected shutdown as a connection failure.
 			return err, false
 		}
+		if errors.Is(err, connection.ErrRegionChanged) {
+			// This is a requested restart, not a connection failure. The QUIC
+			// adapter translates the edge's application-close code to the sentinel.
+			return connection.ErrRegionChanged, false
+		}
 		if errors.Is(err, connection.ErrDuplicateConnection) {
 			connLog.ConnAwareLogger().Err(err).Msg("Unable to establish connection.")
 			// don't retry this connection anymore, let supervisor pick a new address
@@ -577,26 +609,8 @@ func (e *EdgeTunnelServer) serveQUIC(
 
 	connLogger.Logger().Info().Msgf("Tunnel connection curve preferences: %v", config.CurvePreferences)
 
-	// quic-go 0.44 increases the initial packet size to 1280 by default. That breaks anyone running tunnel through WARP
-	// because WARP MTU is 1280.
-	var initialPacketSize uint16 = 1252
-	if edgeAddr.Addr().Is4() {
-		initialPacketSize = 1232
-	}
-
-	quicConfig := &quic.Config{
-		HandshakeIdleTimeout:       quicpogs.HandshakeIdleTimeout,
-		MaxIdleTimeout:             quicpogs.MaxIdleTimeout,
-		KeepAlivePeriod:            quicpogs.MaxIdlePingPeriod,
-		MaxIncomingStreams:         quicpogs.MaxIncomingStreams,
-		MaxIncomingUniStreams:      quicpogs.MaxIncomingStreams,
-		EnableDatagrams:            true,
-		Tracer:                     quicpogs.NewClientTracer(connLogger.Logger(), connIndex),
-		DisablePathMTUDiscovery:    e.config.DisableQUICPathMTUDiscovery,
-		MaxConnectionReceiveWindow: e.config.QUICConnectionLevelFlowControlLimit,
-		MaxStreamReceiveWindow:     e.config.QUICStreamLevelFlowControlLimit,
-		InitialPacketSize:          initialPacketSize,
-	}
+	quicConfig := connection.NewQUICConfig(edgeAddr, e.config.QUICConfigOptions())
+	quicConfig.Tracer = quicpogs.NewClientTracer(connLogger.Logger(), connIndex)
 
 	// Dial the QUIC connection to the edge
 	conn, err := connection.DialQuic(
@@ -616,8 +630,6 @@ func (e *EdgeTunnelServer) serveQUIC(
 			return err, true
 		}
 		connLogger.ConnAwareLogger().Err(err).Msgf("Failed to dial a quic connection")
-
-		e.reportErrorToSentry(err, connOptions.FeatureSnapshot.PostQuantum)
 		return err, true
 	}
 
@@ -662,25 +674,28 @@ func (e *EdgeTunnelServer) serveQUIC(
 	)
 
 	// Serve the TunnelConnection
-	return tunnelConn.Serve(ctx), false
+	err = tunnelConn.Serve(ctx)
+	if connOptions.FeatureSnapshot.SupportsTunnelBootstrap() {
+		err = mapQUICCloseError(err)
+	}
+	return err, false
 }
 
-// The reportErrorToSentry is an helper function that handles
-// verifies if an error should be reported to Sentry.
-func (e *EdgeTunnelServer) reportErrorToSentry(err error, pqMode features.PostQuantumMode) {
-	dialErr, ok := err.(*connection.EdgeQuicDialError)
-	if ok {
-		// The TransportError provides an Unwrap function however
-		// the err MAY not always be set
-		transportErr, ok := dialErr.Cause.(*quic.TransportError)
-		if ok &&
-			transportErr.ErrorCode.IsCryptoError() &&
-			pqMode == features.PostQuantumStrict {
-			// Only report to Sentry when using strict PQ and the error
-			// is a Crypto error reported by
-			// an EdgeQuicDialError
-			sentry.CaptureException(err)
-		}
+// mapQUICCloseError translates recognized edge-initiated QUIC close codes
+// into transport-independent errors. Other errors are returned unchanged.
+// Preserve unrecognized errors, including wrappers, so existing retry and
+// address-selection policies can still classify them.
+func mapQUICCloseError(err error) error {
+	quicErr, ok := errors.AsType[*quic.ApplicationError](err)
+	if !ok || !quicErr.Remote {
+		return err
+	}
+
+	switch quicErr.ErrorCode {
+	case connection.RegionChangeQUICCode:
+		return connection.ErrRegionChanged
+	default:
+		return err
 	}
 }
 

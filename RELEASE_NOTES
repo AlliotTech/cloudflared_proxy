@@ -1,3 +1,95 @@
+2026.12.2
+- 2026-12-17 TUN-11701: Bump Go to 1.27.5 and patch crypto/tls in external builds
+- 2026-12-17 TUN-11734: Remove P256Kyber768Draft00 from edge TLS curve preferences
+- 2026-12-17 TUN-11733: Enforce TLS 1.3 minimum for edge connections
+- 2026-12-16 TUN-11732: Enable tunnel bootstrap by default with --post-quantum
+- 2026-12-16 chore: Add CLI flags to configure tunnel bootstrap API URLs
+
+2026.12.1
+- 2026-12-16 TUN-11642: Use bootstrap TLS settings for startup pre-checks
+- 2026-12-16 chore: Temporarily skip Quick Tunnel component tests
+- 2026-12-16 TUN-11565: Report negotiated edge TLS algorithms
+- 2026-12-15 TUN-11642: Make pre-check honor cancellation
+- 2026-12-14 TUN-11629: adjust tunnel token parsing
+- 2026-12-11 chore: Bump x/net to fix vulncheck
+- 2026-12-10 TUN-11525: Roll out tunnel bootstrap through DNS at startup
+- 2026-12-10 TUN-11510: Fetch root CA for regionalization
+- 2026-12-10 Update gcr.io/distroless/base-debian13:nonroot-amd64 Docker digest to 24469b7
+- 2026-12-10 Update gcr.io/distroless/base-debian13:nonroot Docker digest to b829eaf
+- 2026-12-10 chore: Refresh Distroless runtime image digests
+- 2026-12-10 TUN-11526: Bound tunnel bootstrap retry delays
+- 2026-12-09 ci: follow ci/golang releases instead of a pinned Go image
+- 2026-12-07 chore: Rename the cloudflared tunnel bootstrap feature flag
+- 2026-12-07 TUN-11524: Bootstrap cloudflared before connecting to the edge
+- 2026-12-04 CLIENT-14967: Style the pkg.cloudflare.com landing page like the Cloudflare docs
+- 2026-12-03 TUN-11518: Move cloudflared to the Cloudflare quic-go fork
+
+2026.12.0
+- 2026-12-03 TUN-11560: Run push-github in CI image with openssh-client
+- 2026-12-03 chore: Update Google Distroless image digests
+- 2026-12-02 TUN-11063: Add rate limit error
+- 2026-12-02 TUN-11063: Flatten supervisor tunnel error handling
+- 2026-11-30 TUN-11509: Deflake quick tunnel component tests
+- 2026-11-30 fix: Poll tunnel disconnection more often in termination tests
+- 2026-11-30 TUN-11469: Report Windows memory diagnostics in kilobytes
+- 2026-11-26 TUN-11367: Extract supervisor connection exit policy
+- 2026-11-24 TUN-11062: Refresh bootstrap before reconnecting after region changes
+- 2026-11-24 chore: Bump gobwas/ws and gorilla/websocket
+- 2026-11-24 TUN-11366: Add bootstrap metrics
+
+2026.11.2
+- 2026-11-23 TUN-11396: Bump golang.org/x/net and golang.org/x/crypto
+- 2026-11-23 chore: Update Google Distroless image digests
+- 2026-11-20 TUN-11362: Read the whole protocol version of a tunnel stream
+
+2026.11.1
+- 2026-11-17 TUN-11062: Reconnect on account region changes
+- 2026-11-17 chore: Update base images to latest versions
+- 2026-11-16 VULN-187395: Bump OpenTelemetry to 1.47.0
+- 2026-11-16 fix: Allow quick tunnels to fall back to HTTP/2
+
+2026.11.0
+- 2026-11-12 TUN-11065: Run Windows CI on production runners
+- 2026-11-12 chore: Bump golang to 1.27.4
+- 2026-11-09 chore: Use correct logger
+- 2026-11-04 VULN-170057: Don't bypass access with matrix parameters
+
+2026.10.7
+- 2026-10-30 TUN-11058: Fix regression on max concurrent streams over http2 introduced by go1.27
+- 2026-10-29 TUN-10904: Stop advertising legacy default features to the edge
+
+2026.10.6
+- 2026-10-29 TUN-11048: Randomize and enable the cloudflared update timer
+- 2026-10-29 TUN-11051: Disable autoupdate in container images via NO_AUTOUPDATE
+- 2026-10-28 TUN-11048: Keep package-manager marker across RPM upgrades
+- 2026-10-28 VULN-184686: Bump github.com/go-jose/go-jose/v4 to v4.1.6
+- 2026-10-27 Update gcr.io/distroless/base-debian13:nonroot-amd64 Docker digest to 91475ae
+- 2026-10-27 Update gcr.io/distroless/base-debian13:nonroot Docker digest to f9518b7
+- 2026-10-27 TUN-11018: Align prechecks with regular cloudflare connection
+- 2026-10-27 Remove unnecessary comment
+- 2026-10-21 ci: enable in-build container scanning
+
+2026.10.5
+- 2026-10-27 TUN-11015: Ignore unchanged fields in QUIC MetricsUpdated events
+- 2026-10-27 TUN-10996: Allow for validating config from stdin
+- 2026-10-26 VULN-183456: Bump github.com/go-chi/chi/v5 to v5.5.0
+
+2026.10.4
+- 2026-10-23 VULN-176088: Allowlist debug endpoints on the metrics server
+- 2026-10-22 chore: Bump github.com/klauspost/compress to v1.20.3
+- 2026-10-22 AUTH-9347 do not require the --fedramp flag in access commands
+- 2026-10-21 TUN-11024: Build with the exact Go version from go.mod
+
+2026.10.3
+- 2026-10-21 chore: bump debian-images base image to 2026.10.1
+- 2026-10-21 chore: Bump go version
+
+2026.10.2
+- 2026-10-20 Bump go to 1.27.3 and bump distroless image
+- 2026-10-19 TUN-10994: Fix dropping the tail of messages larger than the buffer
+- 2026-10-19 Update gcr.io/distroless/base-debian13:nonroot Docker digest to a0d70d6
+- 2026-10-19 Update gcr.io/distroless/base-debian13:nonroot-amd64 Docker digest to c9dd21c
+
 2026.10.1
 - 2026-10-13 Update gcr.io/distroless/base-debian13:nonroot-arm64 Docker digest to 538c4d6
 - 2026-10-12 TUN-10962: Add precheck diag endpoint
